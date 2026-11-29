@@ -27,7 +27,8 @@ from .themes import Themes
 
 log = logging.getLogger(__name__)
 
-PERSIST_KEYS = ("theme", "music_enabled", "volume", "message", "default_duration")
+PERSIST_KEYS = ("theme", "music_enabled", "volume", "message", "default_duration", "hold")
+ROTATE = "Rotate"   # the Screen dropdown's "don't hold" option
 
 
 class Hub:
@@ -46,6 +47,7 @@ class Hub:
                                      "energy": None, "history": {}}
         self._http: aiohttp.ClientSession | None = None  # for internet content (news)
         self.next_screen_id: str | None = None
+        self._broadcast_hold = False
         # Changes every time the server starts, so displays reload new page code after an update.
         self.version = uuid.uuid4().hex
         self._last_refresh: dict[str, float] = {}
@@ -151,6 +153,7 @@ class Hub:
 
     def screen_payload(self) -> dict:
         return {"id": self.screen["id"] if self.screen else None, "next": self.next_screen_id,
+                "held": self.held_screen is not None,
                 "duration": self._duration(self.screen) if self.screen else 0,
                 "remaining": max(0.0, self.screen_until - time.time())}
 
@@ -246,6 +249,18 @@ class Hub:
             if not screens:
                 await self._wait(5)
                 continue
+            held = self.held_screen
+            if held is not None:
+                # Holding: stay on this screen (ignoring show_when) until released.
+                if self.screen is not held or self._broadcast_hold:
+                    self._broadcast_hold = False
+                    self.screen = held
+                    self.next_screen_id = None
+                    self.screen_until = 0
+                    await self.broadcast({"type": "screen", "screen": self.screen_payload()})
+                    self._notify("screen")
+                await self._wait(60)
+                continue
             eligible = self._eligible() or screens[:1]
             current_id = self.screen["id"] if self.screen else None
             nxt = None
@@ -280,10 +295,49 @@ class Hub:
         except asyncio.TimeoutError:
             pass
 
+    # ------------------------------------------------------------ holding
+    @property
+    def held_screen(self) -> dict | None:
+        hid = self.overrides.get("hold")
+        return next((s for s in self.cfg["screens"] if s["id"] == hid), None) if hid else None
+
+    def screen_label(self, screen: dict | None) -> str:
+        """The name a screen has in the Screen dropdown (its title, else its id)."""
+        if not screen:
+            return ""
+        titles = [s.get("title") for s in self.cfg["screens"]]
+        title = screen.get("title")
+        return title if title and titles.count(title) == 1 else screen["id"]
+
+    def set_hold(self, key: str | None) -> bool:
+        """Hold on a screen (by dropdown name, title or id), or resume rotating."""
+        if not key or key.strip().lower() in (ROTATE.lower(), "rotate", "none", "off"):
+            if "hold" in self.overrides:
+                self._set("hold", None)
+                if self.screen:   # give the screen that was held a normal turn, then rotate on
+                    self._goto = self.screen["id"]
+                self._wake.set()
+            self._notify("screen")
+            return True
+        for s in self.cfg["screens"]:
+            if key in (self.screen_label(s), s["id"], s.get("title")):
+                self._set("hold", s["id"])
+                self._broadcast_hold = True
+                self._wake.set()
+                return True
+        return False
+
     def next_screen(self) -> None:
+        held = self.held_screen
+        if held is not None:   # while holding, move the hold along instead of rotating
+            ids = [s["id"] for s in self.cfg["screens"]]
+            nxt = self.cfg["screens"][(ids.index(held["id"]) + 1) % len(ids)]
+            self.set_hold(nxt["id"])
+            return
         self._wake.set()
 
     def goto_screen(self, key: str) -> bool:
+        """Show a screen now, then carry on rotating from it."""
         for s in self.cfg["screens"]:
             if key in (s["id"], s.get("title")):
                 self._goto = s["id"]
@@ -507,6 +561,9 @@ class Hub:
         log.info("Configuration reloaded")
         self.cfg = cfg
         self.watched = watched_entities(cfg)
+        if self.overrides.get("hold") and self.held_screen is None:
+            log.info("Held screen %s no longer exists; rotating again", self.overrides["hold"])
+            self._set("hold", None)
         self.theme = self.themes.resolve(cfg, self.overrides.get("theme"))
         self._recompute_alerts()
         self.request_refresh()

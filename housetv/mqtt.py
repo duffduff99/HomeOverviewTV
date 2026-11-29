@@ -1,7 +1,8 @@
 """MQTT bridge: makes the channel appear in Home Assistant as a device.
 
 Uses MQTT discovery, so no custom integration is needed in Home Assistant.
-Entities created (on a device named "<name> TV"): Theme, Screen, Next screen,
+Entities created (on a device named "<name> TV"): Theme, Screen ("Rotate" or a
+screen to hold on), Current screen, Next screen,
 Background music, Music volume, Skip track, Background track, Message and
 Default screen time.
 
@@ -16,6 +17,8 @@ import logging
 from typing import TYPE_CHECKING
 
 import aiomqtt
+
+from .hub import ROTATE
 
 if TYPE_CHECKING:
     from .hub import Hub
@@ -88,8 +91,9 @@ class MqttBridge:
     async def _publish_all(self) -> None:
         hub = self.hub
         await self._pub("theme/state", hub.overrides.get("theme") or "Auto")
-        title = (hub.screen or {}).get("title") or (hub.screen or {}).get("id") or ""
-        await self._pub("screen/state", title)
+        held = hub.held_screen
+        await self._pub("screen/state", hub.screen_label(held) if held else ROTATE)
+        await self._pub("current/state", hub.screen_label(hub.screen) or "-")
         await self._pub("music/state", "ON" if hub.music_enabled else "OFF")
         await self._pub("volume/state", hub.volume)
         await self._pub("duration/state", hub.default_duration)
@@ -106,13 +110,16 @@ class MqttBridge:
         device = {"identifiers": [b], "name": self.hub.cfg["name"] + " TV",
                   "manufacturer": "House TV", "model": "House Channel"}
         common = {"availability_topic": f"{b}/status", "device": device}
-        screens = [s.get("title") or s["id"] for s in self.hub.cfg["screens"]] or ["-"]
+        screens = [ROTATE] + [self.hub.screen_label(s) for s in self.hub.cfg["screens"]]
         entities = {
             ("select", "theme"): {"name": "Theme", "icon": "mdi:palette",
                                   "options": ["Auto"] + sorted(self.hub.themes.themes),
                                   "state_topic": f"{b}/theme/state", "command_topic": f"{b}/theme/set"},
+            # "Rotate", or a screen to hold on until "Rotate" is chosen again.
             ("select", "screen"): {"name": "Screen", "icon": "mdi:television-guide", "options": screens,
                                    "state_topic": f"{b}/screen/state", "command_topic": f"{b}/screen/set"},
+            ("sensor", "current_screen"): {"name": "Current screen", "icon": "mdi:television-play",
+                                           "state_topic": f"{b}/current/state"},
             ("button", "next_screen"): {"name": "Next screen", "icon": "mdi:skip-next",
                                         "command_topic": f"{b}/next/press"},
             ("switch", "music"): {"name": "Background music", "icon": "mdi:music",
@@ -148,7 +155,7 @@ class MqttBridge:
             elif topic == f"{b}/theme/set":
                 hub.set_theme(payload)
             elif topic == f"{b}/screen/set":
-                hub.goto_screen(payload)
+                hub.set_hold(payload)
             elif topic == f"{b}/next/press":
                 hub.next_screen()
             elif topic == f"{b}/music/set":

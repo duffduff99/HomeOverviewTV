@@ -266,8 +266,10 @@ function setScreen(info) {
   next.pill.classList.remove("is-active");
   void next.pill.offsetWidth;
   next.pill.style.setProperty("--dur", `${info.remaining ?? info.duration}s`);
+  for (const s of app.screens.values()) s.pill.classList.remove("held");
+  next.pill.classList.toggle("held", !!info.held);   // held from Home Assistant: no countdown
   next.pill.classList.add("is-active");
-  const upcoming = info.next && app.screens.get(info.next);
+  const upcoming = !info.held && info.next && app.screens.get(info.next);
   $("#pill-next").textContent = upcoming ? `Next: ${upcoming.cfg.title || upcoming.cfg.type}` : "";
   applyTabsMode();
   renderTicker();
