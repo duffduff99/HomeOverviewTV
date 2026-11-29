@@ -169,6 +169,8 @@ def build_app(hub: Hub, web_dir: Path, music_dir: Path, session: aiohttp.ClientS
                 hub.update_state("binary_sensor.weather_alert", st, None)
             elif action == "next":
                 hub.next_screen()
+            elif action == "hold":
+                hub.set_hold(req.query.get("screen", "Rotate"))
             elif action == "message":
                 hub.set_message(req.query.get("text", ""))
             elif action.startswith("theme-"):

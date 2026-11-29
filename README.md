@@ -335,6 +335,20 @@ readable. Advanced users can add a `theme.css`.
 
 ## Home Assistant automations
 
+**Holding a screen:** the **Screen** dropdown on the House TV device lists **Rotate** and every
+screen. Pick a screen to keep the TV on it indefinitely (it ignores that screen's `show_when` and
+survives restarts); pick **Rotate** to go back to the normal rotation. While holding, **Next
+screen** moves the hold to the next screen, and doorbell pop-ups and alerts still appear. The
+**Current screen** sensor always shows what's on. In an automation:
+
+```yaml
+- action: select.select_option
+  target:
+    entity_id: select.our_house_tv_screen
+  data:
+    option: Cameras        # or: Rotate
+```
+
 The MQTT device gives you ordinary entities (names may differ slightly depending on your `name:`):
 
 ```yaml
