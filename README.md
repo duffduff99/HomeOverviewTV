@@ -306,6 +306,12 @@ highlights:
   sensor with `title`/`artist` attributes is shown as title and artist automatically; otherwise
   `split: " - "` splits "Artist - Title". `show_up_next: false` hides the "Up Next" filler, and
   the bottom bar disappears when there's nothing to show.
+  For a receiver or amplifier, add `tuner:` (radio input, frequency sensor, your station's
+  frequency and its "now playing" sensor) and/or `source_names:`. It then shows nothing while the
+  receiver is off, your station's track when tuned to it, the frequency for other stations, and
+  the input's name (e.g. "Phono") otherwise. See the example config.
+- **Background music track:** `music.show_track: false` (or the "Show background track" switch in
+  Home Assistant) hides the track name from the bottom bar; the music keeps playing.
 - **Coming Up:** `type: calendar` with `calendars:` and/or `todo_lists:` (any HA to-do list, such as
   `todo.shopping_list`). Open tasks show with due dates, overdue ones highlighted, and the list
   refreshes as soon as it changes in Home Assistant.

@@ -87,7 +87,7 @@ function handle(msg) {
     case "alerts": app.alerts = msg.alerts; renderAlerts(); break;
     case "message": app.message = msg.message; renderTicker(); break;
     case "interrupt": setInterrupt(msg.interrupt); break;
-    case "music": music.apply(msg.music); break;
+    case "music": music.apply(msg.music); renderTicker(); break;
     case "music_cmd": if (msg.cmd === "skip") music.next(); break;
   }
 }
@@ -340,6 +340,64 @@ function renderHeader() {
 
 // ------------------------------------------------------- lower third ticker
 let tickerItems = [], tickerIndex = 0, tickerKey = "", shownMessage = "", tickerReady = false;
+const OFF_STATES = ["off", "standby", "unavailable", "unknown"];
+
+/** Title/artist from a "now playing" text sensor, or null if it's empty. */
+function trackFromSensor(st, opts = {}) {
+  const text = String(st?.state ?? "").trim();
+  if (!text || ["unknown", "unavailable", "none", "off", "idle", "-"].includes(text.toLowerCase())) return null;
+  const at = st.attributes || {};
+  if (at.title || at.media_title) {          // separate title/artist attributes, if the sensor has them
+    return { title: at.title || at.media_title, artist: at.artist || at.media_artist || null };
+  }
+  if (opts.split && text.includes(opts.split)) {
+    const [first, ...rest] = text.split(opts.split);
+    let [artist, title] = [first.trim(), rest.join(opts.split).trim()];
+    if (opts.order === "title_artist") [artist, title] = [title, artist];
+    return { title, artist };
+  }
+  return { title: text, artist: null };
+}
+
+/** A frequency sensor's value in MHz (FM) or kHz (AM), whatever unit it reports. */
+function frequencyOf(st) {
+  const v = parseFloat(String(st?.state ?? "").replace(",", "."));
+  if (!Number.isFinite(v)) return null;
+  return v >= 1e6 ? v / 1e6 : v >= 1e4 ? v / 1e3 : v;   // Hz or kHz -> MHz for FM
+}
+
+/** A receiver/amplifier: hidden when off; otherwise its input, or the radio station's track. */
+function receiverItem(mp, st) {
+  if (OFF_STATES.includes(String(st.state).toLowerCase())) return null;
+  const a = st.attributes || {};
+  const where = mp.name || friendly(st);
+  const source = a.source ? String(a.source) : "";
+  const label = (mp.source_names || {})[source] || source;
+  const tuner = mp.tuner || {};
+  if (tuner.source && source.toLowerCase() === String(tuner.source).toLowerCase()) {
+    const freq = frequencyOf(ctx.st(tuner.frequency));
+    const station = Number(tuner.station);
+    const ours = freq != null && Number.isFinite(station) && Math.abs(freq - station) < 0.05;
+    if (ours) {
+      const track = trackFromSensor(ctx.st(tuner.now_playing), tuner);
+      const stationName = tuner.name || `${station} FM`;
+      if (track) {
+        return { kind: "playing", tag: "Now Playing", icon: "radio", title: track.title,
+          sub: [track.artist, `on ${stationName}`].filter(Boolean).join("  ·  ") };
+      }
+      return { kind: "playing", tag: "Now Playing", icon: "radio", title: stationName, sub: where };
+    }
+    const band = freq != null && freq < 200 ? `FM ${freq.toFixed(1)}` : freq != null ? `AM ${Math.round(freq)}` : label || "Radio";
+    return { kind: "playing", tag: "Now Playing", icon: "radio", title: band, sub: where };
+  }
+  // Other inputs: what's playing if the receiver knows it, otherwise the input's name.
+  const title = a.media_title || label;
+  if (!title) return null;
+  const sub = a.media_title ? [a.media_artist, `${label ? label + " · " : ""}${where}`] : [where];
+  return { kind: "playing", tag: "Now Playing", icon: "radio", title, sub: sub.filter(Boolean).join("  ·  "),
+    art: a.media_title ? a.entity_picture : null };
+}
+
 function buildTickerItems() {
   const items = [];
   for (const mp of app.config?.now_playing?.media_players || []) {
@@ -347,20 +405,15 @@ function buildTickerItems() {
     if (!st) continue;
     if (!mp.entity.startsWith("media_player.")) {
       // A text sensor (sensor., input_text., text.) whose value is the current track.
-      const text = String(st.state ?? "").trim();
-      if (!text || ["unknown", "unavailable", "none", "off", "idle", "-"].includes(text.toLowerCase())) continue;
-      let title = text, artist = null;
-      const at = st.attributes || {};
-      if (at.title || at.media_title) {          // separate title/artist attributes, if the sensor has them
-        title = at.title || at.media_title;
-        artist = at.artist || at.media_artist || null;
-      } else if (mp.split && text.includes(mp.split)) {
-        const [first, ...rest] = text.split(mp.split);
-        [artist, title] = [first.trim(), rest.join(mp.split).trim()];
-        if (mp.order === "title_artist") [artist, title] = [title, artist];
-      }
-      items.push({ kind: "playing", tag: "Now Playing", icon: "radio", title,
-        sub: [artist, `on ${mp.name || friendly(st)}`].filter(Boolean).join("  ·  "), art: st.attributes?.entity_picture });
+      const track = trackFromSensor(st, mp);
+      if (!track) continue;
+      items.push({ kind: "playing", tag: "Now Playing", icon: "radio", title: track.title,
+        sub: [track.artist, `on ${mp.name || friendly(st)}`].filter(Boolean).join("  ·  "), art: st.attributes?.entity_picture });
+      continue;
+    }
+    if (mp.tuner || mp.show_source || mp.source_names) {   // a receiver: follow its power and input
+      const item = receiverItem(mp, st);
+      if (item) items.push(item);
       continue;
     }
     if (st.state !== "playing") continue;
@@ -394,14 +447,18 @@ function renderTicker() {
     tickerReady = true;
     showTickerItem();
   }
-  const tr = app.track;
+  const tr = visibleTrack();
   $("#bgm").hidden = !tr;
   updateLowerBar(!$("#ticker-tag").hidden);
   if (tr) $("#bgm-title").textContent = [tr.title, tr.artist].filter(Boolean).join(" — ");
 }
 // Hide the whole bottom bar when it would be empty (no track, message, up-next or music).
 function updateLowerBar(hasItem) {
-  document.body.classList.toggle("no-lower", !hasItem && !app.track);
+  document.body.classList.toggle("no-lower", !hasItem && !visibleTrack());
+}
+// The background-music track, unless music.show_track: false hides it.
+function visibleTrack() {
+  return music.settings?.show_track === false ? null : app.track;
 }
 function upNextItem() {
   const ids = [...app.screens.keys()];

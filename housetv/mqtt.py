@@ -95,6 +95,7 @@ class MqttBridge:
         await self._pub("screen/state", hub.screen_label(held) if held else ROTATE)
         await self._pub("current/state", hub.screen_label(hub.screen) or "-")
         await self._pub("music/state", "ON" if hub.music_enabled else "OFF")
+        await self._pub("show_track/state", "ON" if hub.show_track else "OFF")
         await self._pub("volume/state", hub.volume)
         await self._pub("duration/state", hub.default_duration)
         await self._pub("message/state", hub.overrides.get("message") or "")
@@ -124,6 +125,9 @@ class MqttBridge:
                                         "command_topic": f"{b}/next/press"},
             ("switch", "music"): {"name": "Background music", "icon": "mdi:music",
                                   "state_topic": f"{b}/music/state", "command_topic": f"{b}/music/set"},
+            ("switch", "show_track"): {"name": "Show background track", "icon": "mdi:music-box-outline",
+                                       "state_topic": f"{b}/show_track/state",
+                                       "command_topic": f"{b}/show_track/set"},
             ("number", "volume"): {"name": "Music volume", "icon": "mdi:volume-high", "min": 0, "max": 100,
                                    "step": 1, "unit_of_measurement": "%", "mode": "slider",
                                    "state_topic": f"{b}/volume/state", "command_topic": f"{b}/volume/set"},
@@ -158,6 +162,8 @@ class MqttBridge:
                 hub.set_hold(payload)
             elif topic == f"{b}/next/press":
                 hub.next_screen()
+            elif topic == f"{b}/show_track/set":
+                hub.set_show_track(payload.upper() in ("ON", "1", "TRUE"))
             elif topic == f"{b}/music/set":
                 hub.set_music(payload.upper() in ("ON", "1", "TRUE"))
             elif topic == f"{b}/volume/set":
