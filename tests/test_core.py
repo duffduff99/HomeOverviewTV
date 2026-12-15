@@ -137,3 +137,12 @@ def test_broadcast_defaults_and_overrides():
     assert cfg["broadcast"]["animations"] is True
     assert cfg["broadcast"]["effects"] is True and cfg["broadcast"]["particle_density"] == 1.0
     assert cfg["broadcast"]["safe_area"] == 5
+
+
+def test_receiver_now_playing_entities_are_watched():
+    cfg = normalise({"now_playing": {"media_players": [{
+        "entity": "media_player.avr", "tuner": {"source": "FM/AM", "frequency": "sensor.freq",
+                                                 "station": 91.3, "now_playing": "sensor.fm_now"}}]}})
+    ids = watched_entities(cfg)
+    assert {"media_player.avr", "sensor.freq", "sensor.fm_now"} <= ids
+    assert cfg["music"]["show_track"] is True

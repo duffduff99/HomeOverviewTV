@@ -83,6 +83,11 @@ def test_mqtt_screen_dropdown(tmp_path):
         await bridge._handle("house_tv/screen/set", "Cameras")
         await bridge._publish_all()
         assert published["house_tv/screen/state"] == "Cameras"
+        assert published["house_tv/show_track/state"] == "ON"
+        assert "homeassistant/switch/house_tv/show_track/config" in published
+        await bridge._handle("house_tv/show_track/set", "OFF")
+        await bridge._publish_all()
+        assert published["house_tv/show_track/state"] == "OFF" and hub.music_payload()["show_track"] is False
         await bridge._handle("house_tv/screen/set", ROTATE)
         await bridge._publish_all()
         assert published["house_tv/screen/state"] == ROTATE

@@ -75,7 +75,8 @@ DEFAULTS: dict[str, Any] = {
     },
     "alerts": [],
     "interrupts": [],
-    "music": {"enabled": True, "volume": 35, "shuffle": True, "duck_volume": 10},
+    "music": {"enabled": True, "volume": 35, "shuffle": True, "duck_volume": 10,
+              "show_track": True},   # show the track name in the bottom bar
     "mqtt": {
         "enabled": False,
         "host": "${MQTT_HOST}",
@@ -231,6 +232,9 @@ def watched_entities(cfg: dict) -> set[str]:
     add(cfg["message"].get("entity"))
     for mp in cfg["now_playing"]["media_players"]:
         add(mp["entity"])
+        tuner = mp.get("tuner") if isinstance(mp.get("tuner"), dict) else {}
+        add(tuner.get("frequency"))
+        add(tuner.get("now_playing"))
     for item in cfg["alerts"] + cfg["interrupts"]:
         add(item["entity"])
         for cond in as_list(item.get("when")):

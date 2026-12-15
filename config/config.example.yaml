@@ -249,7 +249,21 @@ screens:
 now_playing:
   show_up_next: true
   media_players:
-    - { entity: sensor.house_fm_now_playing, name: House FM, split: " - " }
+    # A receiver/amplifier: shown only while it's on. On the radio input it shows
+    # your station's track when tuned to it (otherwise the frequency); on any
+    # other input it shows the input's name.
+    - entity: media_player.living_room_speakers
+      name: Living Room
+      tuner:
+        source: FM/AM                         # the receiver's radio input
+        frequency: sensor.tuner_frequency     # MHz, kHz or Hz are all fine
+        station: 91.3                         # your station
+        name: House FM
+        now_playing: sensor.house_fm_now_playing   # its "now playing" text sensor
+        split: " - "                          # if that sensor reads "Artist - Title"
+      source_names:                           # optional: nicer names for inputs
+        Casette: Cassette
+        2-Ch Bal: Stereo
     - { entity: media_player.kitchen, name: Kitchen }
 
 # Message board: any text entity (e.g. an input_text helper). Also settable
@@ -294,6 +308,7 @@ music:
   volume: 35          # 0-100
   duck_volume: 10     # volume while a camera interrupt is on screen
   shuffle: true
+  show_track: true    # show the track name in the bottom bar (also a switch in Home Assistant)
 
 # MQTT: adds a "House TV" device to Home Assistant with controls for theme,
 # screen, music, volume, message and screen time.

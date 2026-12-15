@@ -27,7 +27,7 @@ from .themes import Themes
 
 log = logging.getLogger(__name__)
 
-PERSIST_KEYS = ("theme", "music_enabled", "volume", "message", "default_duration", "hold")
+PERSIST_KEYS = ("theme", "music_enabled", "volume", "message", "default_duration", "hold", "show_track")
 ROTATE = "Rotate"   # the Screen dropdown's "don't hold" option
 
 
@@ -149,7 +149,13 @@ class Hub:
         return {"enabled": self.music_enabled, "volume": self.volume,
                 "duck_volume": self.cfg["music"].get("duck_volume", 10),
                 "shuffle": self.cfg["music"].get("shuffle", True),
+                "show_track": self.show_track,
                 "tracks": self.music.tracks}
+
+    @property
+    def show_track(self) -> bool:
+        """Whether the bottom bar shows the background music's track name."""
+        return bool(self.overrides.get("show_track", self.cfg["music"].get("show_track", True)))
 
     def screen_payload(self) -> dict:
         return {"id": self.screen["id"] if self.screen else None, "next": self.next_screen_id,
@@ -421,6 +427,11 @@ class Hub:
 
     def set_volume(self, volume: float) -> None:
         self._set("volume", max(0, min(100, int(float(volume)))))
+        self._fire({"type": "music", "music": self.music_payload()})
+        self._notify("music")
+
+    def set_show_track(self, show: bool) -> None:
+        self._set("show_track", bool(show))
         self._fire({"type": "music", "music": self.music_payload()})
         self._notify("music")
 
