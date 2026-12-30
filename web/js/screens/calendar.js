@@ -1,8 +1,21 @@
-import { h, icon, fmtTime, fmtDate, dayKey, friendly } from "../util.js";
+import { h, icon, fmtTime, fmtDate, fmtKey, dayKey, addDays, friendly } from "../util.js";
 
 // "Coming Up": calendar events grouped by day, plus an optional to-do panel.
+//
+// Days are "YYYY-MM-DD" keys in Home Assistant's time zone. All-day dates and
+// due dates without a time are plain calendar days and are never converted
+// through a time zone (that shifted them a day early when the display's
+// computer clock is on UTC but Home Assistant isn't).
 const isDateOnly = (v) => typeof v === "string" && v.length === 10;
-const parse = (v) => (isDateOnly(v) ? new Date(`${v}T00:00:00`) : new Date(v));
+const parse = (v) => new Date(isDateOnly(v) ? `${v}T12:00:00Z` : v);   // for sorting only
+const startKey = (v) => (isDateOnly(v) ? v : dayKey(new Date(v)));
+// The last day an event covers: all-day end dates are exclusive (a one-day event ends the next day).
+function lastKey(ev) {
+  if (!ev.end) return startKey(ev.start);
+  if (isDateOnly(ev.end)) return addDays(ev.end, -1) < startKey(ev.start) ? startKey(ev.start) : addDays(ev.end, -1);
+  const end = new Date(ev.end);
+  return dayKey(new Date(end.getTime() - 1000));   // ending at midnight belongs to the day before
+}
 
 function relativeDay(key, todayKey, tomorrowKey) {
   return key === todayKey ? "Today" : key === tomorrowKey ? "Tomorrow" : null;
@@ -10,40 +23,53 @@ function relativeDay(key, todayKey, tomorrowKey) {
 
 function buildDays(cfg, c, maxColumns) {
   const data = c.data.calendar?.[cfg.id];
+  const todayKey = dayKey(new Date());
+  const tomorrowKey = addDays(todayKey, 1);
   const events = [];
   for (const [entity, list] of Object.entries(data || {})) {
     const calCfg = (cfg.calendars || []).find((x) => x.entity === entity) || {};
     for (const ev of list) {
-      events.push({ ...ev, startDate: parse(ev.start), allDay: isDateOnly(ev.start),
+      const first = startKey(ev.start), last = lastKey(ev);
+      if (last < todayKey) continue;                        // already over
+      events.push({ ...ev, allDay: isDateOnly(ev.start), startDate: parse(ev.start),
+        // An event that started earlier and is still going shows under today.
+        key: first < todayKey ? todayKey : first, first, last,
         calendar: calCfg.name || friendly(c.st(entity), entity), color: calCfg.color });
     }
   }
-  events.sort((a, b) => a.startDate - b.startDate);
+  // By day; within a day, all-day and ongoing events first, then by start time.
+  events.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+    || (b.allDay - a.allDay) || (a.startDate - b.startDate));
   const days = new Map();
   for (const ev of events.slice(0, cfg.max_events || 8)) {
-    const key = ev.allDay ? dayKey(new Date(ev.startDate.getTime() + 12 * 3600e3)) : dayKey(ev.startDate);
-    if (!days.has(key)) days.set(key, { date: ev.startDate, events: [] });
-    days.get(key).events.push(ev);
+    if (!days.has(ev.key)) days.set(ev.key, []);
+    days.get(ev.key).push(ev);
   }
-  const todayKey = dayKey(new Date());
-  const tomorrowKey = dayKey(new Date(Date.now() + 86400000));
   if (!days.size) {
     return [h("div.panel.cal-empty", icon("calendar", "cal-empty-icon"),
       h("div", "Nothing on the calendar"), h("div.metric-sub", `for the next ${cfg.days || 7} days`))];
   }
-  return [...days.entries()].slice(0, maxColumns).map(([key, day]) => {
+  const until = (ev, key) => {
+    if (ev.last <= key) return null;
+    const nextWeek = addDays(key, 6);
+    return `Until ${fmtKey(ev.last, ev.last <= nextWeek ? { weekday: "long" } : { weekday: "short", month: "short", day: "numeric" })}`;
+  };
+  return [...days.entries()].slice(0, maxColumns).map(([key, dayEvents]) => {
     const rel = relativeDay(key, todayKey, tomorrowKey);
     return h(`div.panel.cal-day${key === todayKey ? ".is-today" : ""}`,
       h("div.cal-head",
-        h("div.cal-weekday", fmtDate(day.date, { weekday: "long" })),
-        h("div.cal-date", fmtDate(day.date, { month: "long", day: "numeric" }),
+        h("div.cal-weekday", fmtKey(key, { weekday: "long" })),
+        h("div.cal-date", fmtKey(key, { month: "long", day: "numeric" }),
           rel ? h("span.cal-rel", rel) : null)),
-      h("div.cal-events", day.events.map((ev) =>
-        h("div.cal-event", ev.color ? { style: `--cal-color:${ev.color}` } : null,
-          h("div.cal-time", ev.allDay ? "All day" : fmtTime(ev.startDate)),
-          h("div.cal-body", h("div.cal-title", ev.summary || "Event"),
-            ev.location ? h("div.cal-meta", ev.location)
-              : (cfg.calendars?.length > 1 ? h("div.cal-meta", ev.calendar) : null))))));
+      h("div.cal-events", dayEvents.map((ev) => {
+        const ongoing = ev.first < key;
+        const when = ev.allDay ? (ongoing ? "Ongoing" : "All day")
+          : ongoing ? `Since ${fmtDate(ev.startDate, { weekday: "short" })} ${fmtTime(ev.startDate)}` : fmtTime(ev.startDate);
+        const meta = until(ev, key) || ev.location || (cfg.calendars?.length > 1 ? ev.calendar : null);
+        return h("div.cal-event", ev.color ? { style: `--cal-color:${ev.color}` } : null,
+          h("div.cal-time", when),
+          h("div.cal-body", h("div.cal-title", ev.summary || "Event"), meta ? h("div.cal-meta", meta) : null));
+      })));
   });
 }
 
@@ -52,12 +78,12 @@ function dueInfo(due) {
   const d = parse(due);
   if (isNaN(d)) return null;
   const todayKey = dayKey(new Date());
-  const key = dayKey(d);
+  const key = startKey(due);
   const timeText = isDateOnly(due) ? "" : ` · ${fmtTime(d)}`;
-  if (key < todayKey) return { text: `Overdue · ${fmtDate(d, { month: "short", day: "numeric" })}`, cls: "overdue" };
+  if (key < todayKey) return { text: `Overdue · ${fmtKey(key, { month: "short", day: "numeric" })}`, cls: "overdue" };
   if (key === todayKey) return { text: `Today${timeText}`, cls: "today" };
-  const rel = relativeDay(key, todayKey, dayKey(new Date(Date.now() + 86400000)));
-  return { text: (rel || fmtDate(d, { weekday: "short", month: "short", day: "numeric" })) + timeText, cls: "" };
+  const rel = relativeDay(key, todayKey, addDays(todayKey, 1));
+  return { text: (rel || fmtKey(key, { weekday: "short", month: "short", day: "numeric" })) + timeText, cls: "" };
 }
 
 function buildTasks(cfg, c) {

@@ -116,7 +116,25 @@ export function timeParts(d = new Date()) {
 }
 export const fmtTime = (d) => { const t = timeParts(d); return t.period ? `${t.time} ${t.period}` : t.time; };
 export const fmtDate = (d, opts) => fmt(opts || { weekday: "long", month: "long", day: "numeric" }).format(d);
-export const dayKey = (d) => fmt({ year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+/** The calendar day (in Home Assistant's time zone) as "YYYY-MM-DD": sorts and compares correctly. */
+export function dayKey(d) {
+  const p = {};
+  for (const part of fmt({ year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(d)) p[part.type] = part.value;
+  return `${p.year}-${p.month}-${p.day}`;
+}
+/** A "YYYY-MM-DD" day as a Date at noon UTC, for formatting it without any time-zone shift. */
+export function keyToDate(key) {
+  const [y, m, d] = String(key).slice(0, 10).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 12));
+}
+/** Format a "YYYY-MM-DD" day (e.g. an all-day event's date): never shifted by time zones. */
+export const fmtKey = (key, opts) => fmt({ ...opts, timeZone: "UTC" }).format(keyToDate(key));
+/** "YYYY-MM-DD" plus n days. */
+export function addDays(key, n) {
+  const d = keyToDate(key);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
 export const hourOf = (d) => Number(fmt({ hour: "numeric", hour12: false }).format(d)) % 24;
 
 /** Moon phase from the date (no sensor needed). */
