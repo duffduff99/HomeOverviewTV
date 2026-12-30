@@ -225,17 +225,52 @@ class Hub:
             self._notify("message")
 
     def _recompute_alerts(self) -> None:
-        alerts = []
+        alerts: list[dict] = []
         for item in self.cfg["alerts"]:
             if conditions.is_active(item, self.states):
-                st = self.states.get(item["entity"], {})
-                attr = item.get("attribute")
-                text = item.get("text") or (st.get("attributes", {}).get(attr) if attr else None) \
-                    or st.get("attributes", {}).get("friendly_name") or item["entity"]
-                alerts.append({"text": str(text), "level": item.get("level", "warning")})
+                for alert in self._alert_texts(item):
+                    if alert not in alerts:   # e.g. the same warning issued for two zones
+                        alerts.append(alert)
         if alerts != self.alerts:
             self.alerts = alerts
             self._fire({"type": "alerts", "alerts": alerts})
+
+    # Fields an alert list item (e.g. from the NWS Alerts integration) may carry its text in.
+    ALERT_TEXT_FIELDS = ("Headline", "headline", "Event", "event", "title", "Title", "name")
+    ALERT_SEVERE = {"extreme", "severe"}
+
+    def _alert_texts(self, item: dict) -> list[dict]:
+        """The banner entries for one active alert config.
+
+        `attribute` may name a list (NWS Alerts' `Alerts`); then each item in it
+        becomes its own entry, using `field` (or Headline/Event/title), and NWS
+        severities Extreme/Severe are shown as critical.
+        """
+        st = self.states.get(item["entity"], {})
+        attrs = st.get("attributes", {}) or {}
+        level = item.get("level", "warning")
+        if item.get("text"):
+            return [{"text": str(item["text"]), "level": level}]
+        value = attrs.get(item["attribute"]) if item.get("attribute") else None
+        if isinstance(value, list):
+            out = []
+            for entry in value:
+                if isinstance(entry, dict):
+                    fields = [item["field"]] if item.get("field") else self.ALERT_TEXT_FIELDS
+                    text = next((entry[f] for f in fields if entry.get(f)), None)
+                    severe = str(entry.get("Severity", entry.get("severity", ""))).lower() in self.ALERT_SEVERE
+                    entry_level = "critical" if severe and item.get("severity_levels", True) else level
+                elif entry:
+                    text, entry_level = entry, level
+                else:
+                    continue
+                if text:
+                    out.append({"text": str(text).strip(), "level": entry_level})
+            if out:
+                return out
+            value = None
+        text = value or attrs.get("friendly_name") or item["entity"]
+        return [{"text": str(text), "level": level}]
 
     # -------------------------------------------------------------- rotation
     def _duration(self, screen: dict | None) -> int:
