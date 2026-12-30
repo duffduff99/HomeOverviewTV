@@ -93,3 +93,33 @@ def test_mqtt_screen_dropdown(tmp_path):
         assert published["house_tv/screen/state"] == ROTATE
 
     asyncio.run(run())
+
+
+def test_alerts_from_nws_list_and_binary_sensors(tmp_path):
+    cfg = {"screens": [], "alerts": [
+        {"entity": "sensor.nws_alerts_alerts", "attribute": "Alerts", "level": "warning"},
+        {"entity": "binary_sensor.kitchen_leak_sensor_water_leak", "text": "Water leak: kitchen", "level": "critical"},
+        {"entity": "binary_sensor.office_smoke_detector_smoke_detected", "text": "Smoke: office", "level": "critical"},
+    ]}
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg))
+    hub = Hub(tmp_path / "config.yaml", DemoSource(), Themes(ROOT / "themes", tmp_path / "themes"),
+              MusicLibrary(tmp_path / "music"))
+    hub._fire = lambda msg: None   # no running event loop needed
+    nws = {"state": "3", "attributes": {"Alerts": [
+        {"Event": "Winter Storm Warning", "Headline": "Winter Storm Warning until 6 PM Thursday", "Severity": "Severe"},
+        {"Event": "Wind Advisory", "Headline": "Wind Advisory until 9 PM", "Severity": "Moderate"},
+        {"Event": "Wind Advisory", "Headline": "Wind Advisory until 9 PM", "Severity": "Moderate"},   # second zone
+    ]}}
+    hub.states = {"sensor.nws_alerts_alerts": nws,
+                  "binary_sensor.kitchen_leak_sensor_water_leak": {"state": "on", "attributes": {}},
+                  "binary_sensor.office_smoke_detector_smoke_detected": {"state": "off", "attributes": {}}}
+    hub._recompute_alerts()
+    assert hub.alerts == [
+        {"text": "Winter Storm Warning until 6 PM Thursday", "level": "critical"},
+        {"text": "Wind Advisory until 9 PM", "level": "warning"},
+        {"text": "Water leak: kitchen", "level": "critical"},
+    ]
+    hub.states["sensor.nws_alerts_alerts"] = {"state": "0", "attributes": {"Alerts": []}}
+    hub.states["binary_sensor.kitchen_leak_sensor_water_leak"] = {"state": "off", "attributes": {}}
+    hub._recompute_alerts()
+    assert hub.alerts == []

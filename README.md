@@ -391,7 +391,10 @@ press. Publishing `{"camera": "none"}` to `house_tv/show_camera` dismisses a pop
 
 **Alerts** (`alerts:` in `config.yaml`) show a scrolling banner for as long as the entity is active
 (on, a non-zero number, or any text other than off/unknown/unavailable), and disappear when it
-isn't. The text comes from `text:`, an attribute (`attribute:`), or the entity's name.
+isn't. The text comes from `text:`, an attribute (`attribute:`), or the entity's name. When
+the attribute is a list, such as the NWS Alerts integration's `Alerts`, every item is shown with its
+own headline, and NWS "Extreme"/"Severe" warnings are shown in red:
+`- { entity: sensor.nws_alerts_alerts, attribute: Alerts }`.
 
 ## Troubleshooting
 

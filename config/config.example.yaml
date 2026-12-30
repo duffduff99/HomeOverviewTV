@@ -274,7 +274,24 @@ message:
   chime_volume: 60            # 0-100
   # chime_sound: doorbell.mp3 # your own sound instead: put it in config/sounds/
 
-# Alerts: a scrolling banner while any of these are active.
+# Alerts: a scrolling banner while any of these are active (all active ones
+# scroll together, and it disappears by itself when they clear).
+#   text: fixed text, or attribute: read the text from an attribute
+#   when: conditions (default: entity is on / non-zero)
+#   level: warning (amber) or critical (red)
+# If the attribute is a list (like the NWS Alerts integration's "Alerts"), each
+# item becomes its own entry, using its Headline (or Event / title; field: picks
+# another), and items with Severity Extreme/Severe are shown as critical.
+alerts:
+  - entity: binary_sensor.weather_alert
+    attribute: title
+    level: warning
+  # Real headlines from the NWS Alerts integration:
+  # - { entity: sensor.nws_alerts_alerts, attribute: Alerts }
+  # Safety sensors:
+  # - { entity: binary_sensor.kitchen_smoke_detected, text: "SMOKE detected: kitchen", level: critical }
+  # - { entity: binary_sensor.kitchen_leak_sensor_water_leak, text: "Water leak: kitchen", level: critical }
+
 #   text: fixed text, or attribute: read the text from an attribute
 #   when: conditions (default: entity is on / non-zero)
 #   level: warning or critical
